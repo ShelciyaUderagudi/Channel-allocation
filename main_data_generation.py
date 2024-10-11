@@ -5,6 +5,7 @@ import time
 
 class init_parameters:
     def __init__(self, rng):
+        # Initialization of network parameters
         self.num_of_subnetworks = 40
         self.num_devices_per_subnetwork = 8
         self.n_subchannel = 6
@@ -16,7 +17,7 @@ class init_parameters:
         self.bandwidth = 100e6
         self.ch_bandwidth = self.bandwidth / self.n_subchannel
         self.fc = 6e9
-        self.lambdA = 3e8/self.fc
+        self.lambdA = 3e8 / self.fc
         self.clutType = 'dense'
         self.clutSize = 2.0
         self.clutDens = 0.7
@@ -29,6 +30,76 @@ class init_parameters:
         self.mapYPoints = np.linspace(0, self.deploy_length, num=401, endpoint=True)
         self.correlationDistance = 5
 
+def calculate_interference(ch_coef, config, snapshots, num_subnetworks, num_subbands):
+    """
+    Calculate the interference for each snapshot and subnetwork.
+
+    Parameters:
+        ch_coef (np.ndarray): Channel coefficient matrix.
+        config (init_parameters): Network parameters.
+        snapshots (int): Number of snapshots.
+        num_subnetworks (int): Number of subnetworks.
+        num_subbands (int): Number of subbands.
+
+    Returns:
+        np.ndarray: A 3D array containing interference values.
+    """
+    interference = np.zeros((snapshots, num_subnetworks, num_subbands))
+    for snapshot in range(snapshots):
+        if snapshot % 100 == 0:
+            print(f"Processing snapshot {snapshot}/{snapshots}")
+        for subnetwork in range(num_subnetworks):
+            for subband in range(num_subbands):
+                interference[snapshot, subnetwork, subband] = np.sum(
+                    [config.max_power * np.abs(ch_coef[snapshot, subband, i, subnetwork]) ** 2
+                     for i in range(num_subnetworks) if i != subnetwork]
+                )
+    return interference
+
+def greedy_subband_selection(ch_coef, interference, config, snapshots, num_subnetworks, num_subbands):
+    """
+    Perform greedy subband selection based on SINR.
+
+    Parameters:
+        ch_coef (np.ndarray): Channel coefficient matrix.
+        interference (np.ndarray): Interference values.
+        config (init_parameters): Network parameters.
+        snapshots (int): Number of snapshots.
+        num_subnetworks (int): Number of subnetworks.
+        num_subbands (int): Number of subbands.
+
+    Returns:
+        np.ndarray: A 2D array containing greedy allocation results.
+    """
+    greedy_allocation = np.zeros((num_subnetworks, snapshots), dtype=int)
+    for snapshot in range(snapshots):
+        if snapshot % 100 == 0:
+            print(f"Greedy allocation: snapshot {snapshot}/{snapshots}")
+        for subnetwork in range(num_subnetworks):
+            SINR_per_subband = np.zeros(num_subbands)
+            for subband in range(num_subbands):
+                desired_signal_power = config.max_power * np.abs(ch_coef[snapshot, subband, subnetwork, subnetwork]) ** 2
+                SINR_per_subband[subband] = desired_signal_power / (interference[snapshot, subnetwork, subband] + config.noise_power)
+
+            subband = np.argmax(SINR_per_subband)
+            greedy_allocation[subnetwork, snapshot] = subband
+    return greedy_allocation
+
+def random_subband_selection(num_subnetworks, snapshots, num_subbands):
+    """
+    Perform random subband selection.
+
+    Parameters:
+        num_subnetworks (int): Number of subnetworks.
+        snapshots (int): Number of snapshots.
+        num_subbands (int): Number of subbands.
+
+    Returns:
+        np.ndarray: A 2D array containing random allocation results.
+    """
+    return np.random.randint(0, num_subbands, size=(num_subnetworks, snapshots))
+
+# Main execution
 snapshots = 200
 config = init_parameters(0)
 
@@ -49,54 +120,34 @@ Location = np.load('Location_mat.npy')
 num_subnetworks = config.num_of_subnetworks
 num_subbands = config.n_subchannel
 
-# Precompute Interference for each snapshot and subnetwork
+# Calculate interference
 print('#### Calculating interference ####')
-interference = np.zeros((snapshots, num_subnetworks, num_subbands))
-for snapshot in range(snapshots):
-    if snapshot % 100 == 0:
-        print(f"Processing snapshot {snapshot}/{snapshots}")
-    for subnetwork in range(num_subnetworks):
-        for subband in range(num_subbands):
-            interference[snapshot, subnetwork, subband] = np.sum(
-                [config.max_power * np.abs(ch_coef[snapshot, subband, i, subnetwork]) ** 2
-                 for i in range(num_subnetworks) if i != subnetwork]
-            )
-
+interference = calculate_interference(ch_coef, config, snapshots, num_subnetworks, num_subbands)
 print("Interference calculation complete.")
 
-# Greedy subband selection based on SINR
+# Greedy subband selection
 print('#### Starting greedy allocation ####')
-greedy_allocation = np.zeros((num_subnetworks, snapshots), dtype=int)
-for snapshot in range(snapshots):
-    if snapshot % 100 == 0:
-        print(f"Greedy allocation: snapshot {snapshot}/{snapshots}")
-    for subnetwork in range(num_subnetworks):
-        SINR_per_subband = np.zeros(num_subbands)
-        for subband in range(num_subbands):
-            desired_signal_power = config.max_power * np.abs(ch_coef[snapshot, subband, subnetwork, subnetwork]) ** 2
-            SINR_per_subband[subband] = desired_signal_power / (interference[snapshot, subnetwork, subband] + config.noise_power)
-
-        subband = np.argmax(SINR_per_subband)
-        greedy_allocation[subnetwork, snapshot] = subband
-
+greedy_allocation = greedy_subband_selection(ch_coef, interference, config, snapshots, num_subnetworks, num_subbands)
 print("Greedy allocation complete.")
 
 # Random subband selection for comparison
 print('#### Starting random allocation ####')
-random_allocation = np.random.randint(0, num_subbands, size=(num_subnetworks, snapshots))
+random_allocation = random_subband_selection(num_subnetworks, snapshots, num_subbands)
 print("Random allocation complete.")
 
-# Calculate SINR for each allocation method (Greedy, Random, and SISA)
+# Calculate SINR for each allocation method (Greedy and Random)
 print('#### Calculating SINR ####')
 SINR_greedy = np.zeros((snapshots, num_subnetworks))
 SINR_random = np.zeros((snapshots, num_subnetworks))
 
 for snapshot in range(snapshots):
     for subnetwork in range(num_subnetworks):
+        # Calculate SINR for greedy allocation
         greedy_subband = greedy_allocation[subnetwork, snapshot]
         desired_signal_power = config.max_power * np.abs(ch_coef[snapshot, greedy_subband, subnetwork, subnetwork]) ** 2
         SINR_greedy[snapshot, subnetwork] = desired_signal_power / (interference[snapshot, subnetwork, greedy_subband] + config.noise_power)
 
+        # Calculate SINR for random allocation
         random_subband = random_allocation[subnetwork, snapshot]
         desired_signal_power = config.max_power * np.abs(ch_coef[snapshot, random_subband, subnetwork, subnetwork]) ** 2
         SINR_random[snapshot, subnetwork] = desired_signal_power / (interference[snapshot, subnetwork, random_subband] + config.noise_power)
@@ -119,7 +170,7 @@ rate_greedy = np.log2(1 + sinr_greedy_linear)
 cdf_rate_random = np.sort(rate_random)
 cdf_rate_greedy = np.sort(rate_greedy)
 
-# Plot CDF for the three allocation strategies
+# Plot CDF for the two allocation strategies
 plt.figure()
 plt.plot(cdf_rate_greedy, np.linspace(0, 1, len(cdf_rate_greedy)), label="Greedy Allocation")
 plt.plot(cdf_rate_random, np.linspace(0, 1, len(cdf_rate_random)), label="Random Allocation")
