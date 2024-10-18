@@ -1,6 +1,6 @@
 import numpy as np
 
-def SISA_updated(ch_coef, config, snapshots, num_subnetworks, num_subbands, num_rounds=3, convergence_threshold=0.01):
+def SISA(ch_coef, config, snapshots, num_subnetworks, num_subbands, num_rounds=3, convergence_threshold=0.01):
     # Initialize random allocation
     allocation = np.random.randint(0, num_subbands, size=(num_subnetworks, snapshots), dtype=int)
     
