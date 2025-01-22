@@ -3,13 +3,15 @@ import subnetwork_generate
 import matplotlib.pyplot as plt
 import time
 
+# Parameters updated to calculate for individual devices
 class init_parameters:
     def __init__(self, rng):
         # Initialization of network parameters
-        self.num_of_subnetworks = 40
-        self.num_devices_per_subnetwork = 8
-        self.n_subchannel = 6
-        self.deploy_length = 40
+        self.num_of_subnetworks = 60
+        self.num_devices_per_subnetwork = 2
+        self.total_devices = self.num_of_subnetworks * self.num_devices_per_subnetwork  # Total devices
+        self.n_subchannel = 4
+        self.deploy_length = 100
         self.subnet_radius = 1.2
         self.minD = 0.8
         self.minDistance = 2 * self.subnet_radius
@@ -30,29 +32,29 @@ class init_parameters:
         self.mapYPoints = np.linspace(0, self.deploy_length, num=401, endpoint=True)
         self.correlationDistance = 5
 
-def calculate_interference(ch_coef, config, snapshots, num_subnetworks, num_subbands):
+def calculate_interference(ch_coef, config, snapshots, total_num_devices, num_subbands):
     """
-    Calculate the interference for each snapshot and subnetwork.
+    Calculate the interference for each device.
 
     Parameters:
-        ch_coef (np.ndarray): Channel coefficient matrix.
+        ch_coef (np.ndarray): Channel coefficient matrix with dimensions (snapshots, num_subbands, num_devices, num_devices).
         config (init_parameters): Network parameters.
         snapshots (int): Number of snapshots.
-        num_subnetworks (int): Number of subnetworks.
+        num_devices (int): Total number of devices.
         num_subbands (int): Number of subbands.
 
     Returns:
-        np.ndarray: A 3D array containing interference values.
+        np.ndarray: A 3D array containing interference values for each device on each subband and snapshot.
     """
-    interference = np.zeros((snapshots, num_subnetworks, num_subbands))
+    interference = np.zeros((snapshots, total_num_devices, num_subbands))
     for snapshot in range(snapshots):
-        if snapshot % 100 == 0:
-            print(f"Processing snapshot {snapshot}/{snapshots}")
-        for subnetwork in range(num_subnetworks):
+        for device in range(total_num_devices):
             for subband in range(num_subbands):
-                interference[snapshot, subnetwork, subband] = np.sum(
-                    [config.max_power * np.abs(ch_coef[snapshot, subband, i, subnetwork]) ** 2
-                     for i in range(num_subnetworks) if i != subnetwork]
+                # Sum interference from all other devices on the same subband
+                interference[snapshot, device, subband] = np.sum(
+                    [config.max_power * np.abs(ch_coef[snapshot, subband, other_device, device]) ** 2
+                     for other_device in range(total_num_devices) if other_device != device]
                 )
     return interference
+
 

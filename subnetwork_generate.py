@@ -4,16 +4,17 @@ import numpy as np
 from scipy.spatial.distance import cdist
 from tqdm import tqdm
 from ismember import ismember
+from scipy.sparse import csr_matrix
 
 def create_layout(deploy_param):
-    N = deploy_param.num_of_subnetworks
+    N = deploy_param.total_devices
     bound = deploy_param.deploy_length - 2*deploy_param.subnet_radius
-    X = np.zeros([deploy_param.num_of_subnetworks,1],dtype=np.float64)
-    Y = np.zeros([deploy_param.num_of_subnetworks,1],dtype=np.float64)
+    X = np.zeros([deploy_param.total_devices,1],dtype=np.float64)
+    Y = np.zeros([deploy_param.total_devices,1],dtype=np.float64)
     dist_2 = deploy_param.minDistance**2
     loop_terminate = 1
     nValid = 0
-    while nValid < deploy_param.num_of_subnetworks and loop_terminate < 1e6:
+    while nValid < deploy_param.total_devices and loop_terminate < 1e6:
         newX = bound*(deploy_param.rng_value.uniform()-0.5)
         newY = bound*(deploy_param.rng_value.uniform()-0.5)
         if all(np.greater(((X[0:nValid] - newX)**2 + (Y[0:nValid] - newY)**2),dist_2)):
@@ -21,7 +22,7 @@ def create_layout(deploy_param):
             Y[nValid] = newY
             nValid = nValid+1
         loop_terminate = loop_terminate+1
-    if nValid < deploy_param.num_of_subnetworks:
+    if nValid < deploy_param.total_devices:
         print("Invalid number of subnetworks for deploy size")
         exit()
 
@@ -78,7 +79,7 @@ def channel_pathLoss(deploy_param, dist):
 
 
 def compute_power(deploy_param, dist, Loc, K):
-    N = deploy_param.num_of_subnetworks
+    N = deploy_param.total_devices
     power = np.zeros((K, N, N))
     S, mapp = computeShadowing(deploy_param, dist, Loc.T)
     S_linear = 10**(-S/10)
@@ -99,19 +100,20 @@ def computeShadowing(deploy_param, dist, gwLoc):
     Ilocx,idx = ismember(np.round(gwLoc[0, :], decimals=1), np.round(deploy_param.mapXPoints, decimals=1))
     Ilocy,idy = ismember(np.round(gwLoc[1, :], decimals=1), np.round(deploy_param.mapYPoints, decimals=1))
     mapp = createMap(deploy_param)
-    idxx = np.ravel_multi_index([idx, idy], (mapp.shape[0], mapp.shape[0]))
+    idxx = np.ravel_multi_index([idx[:min(len(idx), len(idy))], idy[:min(len(idx), len(idy))]], (mapp.shape[0], mapp.shape[0]))
     mapp1 = mapp.flatten()
-    f = mapp1[idxx]
+    f = mapp1[idxx].reshape(1, -1)
     f = f.reshape(1, -1)
     fAB = np.add(f.T, f)
+    fAB_resized = np.resize(fAB, dist.shape)
     S = np.multiply(np.divide((1 - np.exp(-1 * dist / deploy_param.correlationDistance)), \
-                              (np.sqrt(2) * np.sqrt((1 \
-                                                     + np.exp(-1 * dist / deploy_param.correlationDistance))))), fAB)
+                            (np.sqrt(2) * np.sqrt((1 + np.exp(-1 * dist / deploy_param.correlationDistance))))), fAB_resized)
+
     return S, mapp
 
-def generate_device_locations(config, num_subnetworks, num_devices_per_subnetwork):
-    device_locations = np.zeros((num_subnetworks, num_devices_per_subnetwork, 2))
-    for subnetwork in range(num_subnetworks):
+def generate_device_locations(config, total_num_devices, num_devices_per_subnetwork):
+    device_locations = np.zeros((total_num_devices, num_devices_per_subnetwork, 2))
+    for subnetwork in range(total_num_devices):
         for device in range(num_devices_per_subnetwork):
             # Generate a random location within the subnetwork cell
             x = config.rng_value.uniform(-config.subnet_radius, config.subnet_radius)
@@ -119,11 +121,13 @@ def generate_device_locations(config, num_subnetworks, num_devices_per_subnetwor
             device_locations[subnetwork, device, :] = [x, y]
     return device_locations
 
+
+
 def generate_samples(deploy_param, number_of_snapshots):
-    N = deploy_param.num_of_subnetworks
     K = deploy_param.n_subchannel
-    Channel_gain = np.zeros([number_of_snapshots, K, N, N])
-    PL = np.zeros([number_of_snapshots, N, N])
+    N = deploy_param.total_devices
+    Channel_gain = np.zeros((number_of_snapshots, K, N, N), dtype=np.float32)
+    PL = np.zeros([number_of_snapshots, N, N], dtype=np.float32)
     dLoc = np.zeros([number_of_snapshots, N, 2])
     device_locations = np.zeros([number_of_snapshots, N, deploy_param.num_devices_per_subnetwork, 2])
     for i in tqdm(range(number_of_snapshots)):
